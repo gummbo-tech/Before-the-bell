@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Before the Bell</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: sans-serif; }
+  #info { position: absolute; top: 12px; width: 100%; text-align: center; color: #fff;
+          font-size: 14px; pointer-events: none; text-shadow: 0 1px 3px #000; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="info">BEFORE THE BELL. Boston, 1800s. A monster hunts you across the rooftops. Open in the Quest Browser, press "Enter VR", push off walls and the ground with your hands. Survive until the bell tolls.</div>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+// ---------------- Tuning ----------------
+const CFG = {
+  handRadius: 0.06,
+  contactSkin: 0.01,
+  maxHandStep: 0.5,
+  gravity: 9.8,
+  launchMultiplier: 1.2,
+  maxLaunchSpeed: 10,
+  velocityFrames: 6,
+  headRadius: 0.15,
+  footRadius: 0.2,
+  footDrop: 0.6,
+  roundTime: 60,          // seconds to survive
+  monsterBaseSpeed: 3.0,  // m/s
+  monsterRamp: 0.05,      // extra m/s per second survived
+  monsterPerLevel: 0.6,   // extra m/s each round
+  catchDistance: 0.9,
+};
+const SPAWN = new THREE.Vector3(0, 0, 8);
+const MONSTER_START = new THREE.Vector3(0, 1.0, -45);
+
+// ---------------- Scene ----------------
+const SKY = 0x232a45;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(SKY);
+scene.fog = new THREE.Fog(SKY, 18, 95);
+
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 250);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+
+scene.add(new THREE.HemisphereLight(0x8fa0d0, 0x2a2420, 0.9));
+const moonLight = new THREE.DirectionalLight(0xbcc8ff, 0.8);
+moonLight.position.set(-20, 40, -30);
+scene.add(moonLight);
+
+const moon = new THREE.Mesh(new THREE.SphereGeometry(5, 16, 12), new THREE.MeshBasicMaterial({ color: 0xf2f0dc, fog: false }));
+moon.position.set(-60, 70, -150);
+scene.add(moon);
+
+// The rig is what we move. Camera and controller grips live under it.
+const rig = new THREE.Group();
+rig.position.copy(SPAWN);
+scene.add(rig);
+rig.add(camera);
+
+// ---------------- World (axis-aligned boxes only) ----------------
+const boxes = [];
+const mats = {};
+function mat(color) {
+  return mats[color] || (mats[color] = new THREE.MeshLambertMaterial({ color }));
+}
+function addBox(cx, cy, cz, w, h, d, color) {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color));
+  mesh.position.set(cx, cy, cz);
+  scene.add(mesh);
+  boxes.push(new THREE.Box3(
+    new THREE.Vector3(cx - w / 2, cy - h / 2, cz - d / 2),
+    new THREE.Vector3(cx + w / 2, cy + h / 2, cz + d / 2)
+  ));
+}
+function addVisual(cx, cy, cz, w, h, d, color, basic) {
+  const m = basic ? new THREE.MeshBasicMaterial({ color }) : mat(color);
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+  mesh.position.set(cx, cy, cz);
+  scene.add(mesh);
+  return mesh;
+}
+
+// Street and harbor water
+addBox(0, -0.5, -22, 60, 1, 84, 0x3a3733);            // street (top at y = 0), z from -64 to 20
+addBox(0, -0.25, -77, 10, 0.5, 26, 0x6b4a2e);         // wooden dock, z from -90 to -64
+const water = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshLambertMaterial({ color: 0x14293f }));
+water.rotation.x = -Math.PI / 2;
+water.position.y = -1.2;
+scene.add(water);
+
+// Row houses on both sides of the street
+const brick = [0x8b3a2f, 0x7d3428, 0x9a4a3a, 0x6f2f26, 0x8f5a44];
+function houseRow(side) {
+  let z = 14, i = side > 0 ? 3 : 0;
+  while (z > -62) {
+    const depth = 5 + ((i * 37) % 4);               // 5..8 m along the street
+    const h = 6 + ((i * 53) % 5) * 1.2;             // 6..10.8 m tall
+    const cx = side * 9, zc = z - depth / 2;
+    addBox(cx, h / 2, zc, 10, h, depth, brick[i % brick.length]);        // house
+    addBox(cx, h + 0.15, zc, 10.4, 0.3, depth + 0.2, 0x3a2f2a);           // roof edge
+    addBox(cx - side * 2.5, h + 1.1, zc, 0.8, 2, 0.8, 0x4a3b34);          // chimney
+    addBox(side * 3.8, 2.8, zc, 0.5, 0.25, depth * 0.7, 0x5a4a40);        // low ledge
+    addBox(side * 3.8, 5.2, zc, 0.5, 0.25, depth * 0.7, 0x5a4a40);        // high ledge
+    z -= depth;
+    i++;
+  }
+}
+houseRow(-1);
+houseRow(1);
+
+// Street clutter you can climb on
+addBox(1.5, 0.5, -10, 1, 1, 1, 0x6b4f2a);
+addBox(-1.5, 0.5, -18, 1, 1, 1, 0x6b4f2a);
+addBox(1.0, 0.5, -19, 0.9, 1.0, 0.9, 0x5a4020);
+addBox(-2.0, 0.4, -30, 0.8, 0.8, 0.8, 0x5a4020);
+addBox(2.0, 0.8, -40, 1.6, 1.6, 1.6, 0x6b4f2a);
+addBox(0, 0.4, 0, 1.2, 0.8, 1.2, 0x5a4020);
+
+// Gas lamps
+for (let k = 0; k < 6; k++) {
+  const z = 4 - k * 12, x = (k % 2 ? 1 : -1) * 3.4;
+  addBox(x, 1.75, z, 0.2, 3.5, 0.2, 0x1c1c1c);
+  addVisual(x, 3.7, z, 0.45, 0.45, 0.45, 0xffd37a, true);
+}
+
+// Ship at the end of the dock (masts and yards to swing between)
+addBox(10, 0.5, -78, 6, 3, 22, 0x3b2a1f);
+addBox(10, 9, -72, 0.5, 18, 0.5, 0x5a4228);
+addBox(10, 9, -84, 0.5, 18, 0.5, 0x5a4228);
+addBox(10, 12, -72, 7, 0.3, 0.3, 0x5a4228);
+addBox(10, 12, -84, 7, 0.3, 0.3, 0x5a4228);
+addBox(2.5, 1.5, -88, 1, 3, 1, 0x4a3520);               // dock posts
+addBox(-2.5, 1.5, -88, 1, 3, 1, 0x4a3520);
+
+// ---------------- Monster ----------------
+const monster = new THREE.Group();
+const bodyMesh = new THREE.Group();
+monster.add(bodyMesh);
+const dark = new THREE.MeshLambertMaterial({ color: 0x120d10 });
+const torso = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.6, 0.9), dark);
+torso.position.y = 0;
+const head = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.6, 0.6), dark);
+head.position.set(0, 1.05, -0.1);
+const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff2222, fog: false });
+const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.05), eyeMat);
+const eyeR = eyeL.clone();
+eyeL.position.set(-0.17, 1.1, -0.42);
+eyeR.position.set(0.17, 1.1, -0.42);
+const armL = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.8, 0.35), dark);
+const armR = armL.clone();
+armL.position.set(-0.95, -0.2, 0);
+armR.position.set(0.95, -0.2, 0);
+bodyMesh.add(torso, head, eyeL, eyeR, armL, armR);
+monster.position.copy(MONSTER_START);
+scene.add(monster);
+
+// ---------------- HUD (text sprite attached to your view) ----------------
+const hudCanvas = document.createElement('canvas');
+hudCanvas.width = 512; hudCanvas.height = 192;
+const hctx = hudCanvas.getContext('2d');
+const hudTex = new THREE.CanvasTexture(hudCanvas);
+hudTex.colorSpace = THREE.SRGBColorSpace;
+const hud = new THREE.Sprite(new THREE.SpriteMaterial({ map: hudTex, depthTest: false, transparent: true }));
+hud.scale.set(0.8, 0.3, 1);
+hud.position.set(0, 0.3, -1.1);
+hud.renderOrder = 999;
+camera.add(hud);
+let hudKey = '';
+function setHUD(line1, line2, color) {
+  const key = line1 + '|' + line2 + '|' + color;
+  if (key === hudKey) return;
+  hudKey = key;
+  hctx.clearRect(0, 0, 512, 192);
+  hctx.fillStyle = 'rgba(10,10,20,0.6)';
+  hctx.fillRect(0, 20, 512, 150);
+  hctx.textAlign = 'center';
+  hctx.fillStyle = color;
+  hctx.font = 'bold 60px sans-serif';
+  hctx.fillText(line1, 256, 95);
+  hctx.fillStyle = '#ffffff';
+  hctx.font = '34px sans-serif';
+  hctx.fillText(line2, 256, 145);
+  hudTex.needsUpdate = true;
+}
+
+// ---------------- Player state ----------------
+const hands = [0, 1].map(i => {
+  const grip = renderer.xr.getControllerGrip(i);
+  rig.add(grip);
+  const mesh = new THREE.Mesh(
+    new THREE.SphereGeometry(CFG.handRadius, 16, 12),
+    new THREE.MeshBasicMaterial({ color: i === 0 ? 0x66aaff : 0xff6677 })
+  );
+  mesh.visible = false;
+  scene.add(mesh);
+  return {
+    grip, mesh,
+    last: new THREE.Vector3(),
+    off: new THREE.Vector3(),
+    touching: false,
+    active: false,
+  };
+});
+
+const velocity = new THREE.Vector3();
+const headLocal = new THREE.Vector3();
+let haveHead = false;
+let wasTouching = false;
+
+const history = Array.from({ length: CFG.velocityFrames }, () => new THREE.Vector3());
+let historyIndex = 0;
+
+// scratch vectors
+const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3();
+const travel = new THREE.Vector3(), dir = new THREE.Vector3(), hit = new THREE.Vector3();
+const total = new THREE.Vector3(), center = new THREE.Vector3(), before = new THREE.Vector3();
+const cp = new THREE.Vector3(), dv = new THREE.Vector3(), nrm = new THREE.Vector3();
+const headWorld = new THREE.Vector3(), toPlayer = new THREE.Vector3();
+
+// ---------------- Collision helpers ----------------
+function sweepSphere(origin, d, maxDist, r) {
+  let best = -1;
+  for (const b of boxes) {
+    let tmin = -Infinity, tmax = Infinity, ok = true;
+    for (const a of ['x', 'y', 'z']) {
+      const o = origin[a], dd = d[a];
+      const mn = b.min[a] - r, mx = b.max[a] + r;
+      if (Math.abs(dd) < 1e-8) {
+        if (o < mn || o > mx) { ok = false; break; }
+      } else {
+        let t1 = (mn - o) / dd, t2 = (mx - o) / dd;
+        if (t1 > t2) { const t = t1; t1 = t2; t2 = t; }
+        tmin = Math.max(tmin, t1);
+        tmax = Math.min(tmax, t2);
+        if (tmin > tmax) { ok = false; break; }
+      }
+    }
+    if (!ok || tmax < 0 || tmin > maxDist) continue;
+    if (tmin < -1e-6) continue;
+    const t = Math.max(tmin, 0);
+    if (best < 0 || t < best) best = t;
+  }
+  return best;
+}
+
+function overlapsAny(p, r) {
+  for (const b of boxes) {
+    cp.copy(p).clamp(b.min, b.max);
+    if (cp.distanceToSquared(p) < r * r) return true;
+  }
+  return false;
+}
+
+function resolveSphere(c, r, vel) {
+  let pushed = false;
+  for (const b of boxes) {
+    cp.copy(c).clamp(b.min, b.max);
+    dv.subVectors(c, cp);
+    const d2 = dv.lengthSq();
+    if (d2 >= r * r) continue;
+    pushed = true;
+    if (d2 > 1e-10) {
+      const d = Math.sqrt(d2);
+      nrm.copy(dv).divideScalar(d);
+      c.addScaledVector(nrm, r - d);
+    } else {
+      const opts = [
+        [c.x - b.min.x, 'x', -1, b.min.x - r],
+        [b.max.x - c.x, 'x',  1, b.max.x + r],
+        [c.y - b.min.y, 'y', -1, b.min.y - r],
+        [b.max.y - c.y, 'y',  1, b.max.y + r],
+        [c.z - b.min.z, 'z', -1, b.min.z - r],
+        [b.max.z - c.z, 'z',  1, b.max.z + r],
+      ];
+      opts.sort((p, q) => p[0] - q[0]);
+      const [, axis, sign, val] = opts[0];
+      c[axis] = val;
+      nrm.set(0, 0, 0);
+      nrm[axis] = sign;
+    }
+    if (vel) {
+      const into = vel.dot(nrm);
+      if (into < 0) vel.addScaledVector(nrm, -into);
+    }
+  }
+  return pushed;
+}
+
+function handWorld(h, out) {
+  return out.copy(h.grip.position).add(rig.position);
+}
+
+// ---------------- Locomotion ----------------
+function computeHandOffset(h, target) {
+  const wasTouchingHand = h.touching;
+  h.touching = false;
+  h.off.set(0, 0, 0);
+
+  travel.subVectors(target, h.last);
+  const dist = travel.length();
+  if (dist > CFG.maxHandStep) return;
+
+  let swept = false;
+  hit.copy(h.last);
+  if (dist > 1e-4) {
+    dir.copy(travel).divideScalar(dist);
+    const t = sweepSphere(h.last, dir, dist, CFG.handRadius);
+    if (t >= 0) { swept = true; hit.copy(h.last).addScaledVector(dir, t); }
+  }
+  const overlapping = overlapsAny(target, CFG.handRadius + CFG.contactSkin);
+  if (!swept && !overlapping) return;
+
+  h.touching = true;
+  const planted = (wasTouchingHand || !swept) ? h.last : hit;
+  h.off.subVectors(planted, target);
+}
+
+function launch() {
+  v1.set(0, 0, 0);
+  for (const s of history) v1.add(s);
+  v1.divideScalar(history.length);
+  velocity.copy(v1).multiplyScalar(CFG.launchMultiplier).clampLength(0, CFG.maxLaunchSpeed);
+  history.forEach(s => s.set(0, 0, 0));
+}
+
+function collideBodySphere(r, drop) {
+  center.copy(rig.position).add(headLocal);
+  center.y -= drop;
+  before.copy(center);
+  if (resolveSphere(center, r, velocity)) {
+    rig.position.add(v3.subVectors(center, before));
+  }
+}
+
+function moveRig(dt) {
+  for (const h of hands) {
+    if (!h.grip.visible) { h.active = false; h.touching = false; h.off.set(0, 0, 0); h.mesh.visible = false; continue; }
+    handWorld(h, v1);
+    if (!h.active) { h.active = true; h.touching = false; h.last.copy(v1); continue; }
+    computeHandOffset(h, v1);
+  }
+
+  const count = hands.filter(h => h.touching).length;
+  if (count > 0) {
+    total.set(0, 0, 0);
+    for (const h of hands) if (h.touching) total.add(h.off);
+    total.divideScalar(count).clampLength(0, CFG.maxHandStep);
+    rig.position.add(total);
+    velocity.set(0, 0, 0);
+    history[historyIndex].copy(total).divideScalar(dt);
+    historyIndex = (historyIndex + 1) % history.length;
+  } else if (wasTouching) {
+    launch();
+  }
+  wasTouching = count > 0;
+
+  for (const h of hands) {
+    if (!h.active) continue;
+    handWorld(h, v2);
+    resolveSphere(v2, CFG.handRadius);
+    h.last.copy(v2);
+    h.mesh.position.copy(v2);
+    h.mesh.visible = true;
+  }
+
+  if (count === 0) {
+    velocity.y -= CFG.gravity * dt;
+    rig.position.addScaledVector(velocity, dt);
+  }
+  for (let i = 0; i < 2; i++) {
+    collideBodySphere(CFG.footRadius, CFG.footDrop);
+    collideBodySphere(CFG.headRadius, 0);
+  }
+}
+
+// ---------------- Game state ----------------
+let state = 'play';        // 'play' | 'caught' | 'won'
+let level = 1;
+let elapsed = 0;           // seconds survived this round
+let stateTimer = 0;
+let clock3 = 0;
+
+function respawn() {
+  rig.position.copy(SPAWN);
+  velocity.set(0, 0, 0);
+  history.forEach(s => s.set(0, 0, 0));
+  hands.forEach(h => { h.active = false; h.touching = false; });
+  wasTouching = false;
+  monster.position.copy(MONSTER_START);
+  elapsed = 0;
+  state = 'play';
+}
+
+function updateGame(dt) {
+  clock3 += dt;
+  headWorld.copy(rig.position).add(headLocal);
+
+  // Monster animation
+  bodyMesh.position.y = Math.sin(clock3 * 6) * 0.06;
+  armL.rotation.x = Math.sin(clock3 * 6) * 0.5;
+  armR.rotation.x = -Math.sin(clock3 * 6) * 0.5;
+
+  if (state === 'play') {
+    elapsed += dt;
+    toPlayer.subVectors(headWorld, monster.position);
+    const dist = toPlayer.length();
+    if (dist > 0.01) {
+      const speed = CFG.monsterBaseSpeed + CFG.monsterRamp * elapsed + CFG.monsterPerLevel * (level - 1);
+      monster.position.addScaledVector(toPlayer.divideScalar(dist), Math.min(speed * dt, dist));
+    }
+    if (monster.position.y < 1.0) monster.position.y = 1.0;
+    monster.lookAt(headWorld.x, monster.position.y, headWorld.z);
+    monster.rotateY(Math.PI);   // model faces -Z, lookAt faces +Z
+
+    const remaining = Math.max(0, Math.ceil(CFG.roundTime - elapsed));
+    const gap = Math.max(0, dist).toFixed(0);
+    setHUD('Bell in ' + remaining + 's', 'Round ' + level + '   Monster ' + gap + 'm away', '#ffd37a');
+
+    if (dist < CFG.catchDistance) {
+      state = 'caught'; stateTimer = 2.5;
+    } else if (elapsed >= CFG.roundTime) {
+      state = 'won'; stateTimer = 3;
+    }
+  } else if (state === 'caught') {
+    stateTimer -= dt;
+    setHUD('CAUGHT!', 'The monster got you. Resetting...', '#ff4444');
+    if (stateTimer <= 0) { level = 1; respawn(); }
+  } else if (state === 'won') {
+    stateTimer -= dt;
+    setHUD('THE BELL TOLLS!', 'You made it. Next round: the monster is faster', '#66ff99');
+    if (stateTimer <= 0) { level++; respawn(); }
+  }
+
+  // Fell into the harbor or out of the world
+  if (rig.position.y < -6) respawn();
+}
+
+function step(dt) {
+  moveRig(dt);
+  updateGame(dt);
+}
+
+// ---------------- Loop ----------------
+const clock = new THREE.Clock();
+
+renderer.setAnimationLoop((time, frame) => {
+  const dt = Math.min(Math.max(clock.getDelta(), 0.001), 0.05);
+  if (frame) {
+    const pose = frame.getViewerPose(renderer.xr.getReferenceSpace());
+    if (pose) {
+      const p = pose.transform.position;
+      headLocal.set(p.x, p.y, p.z);
+      haveHead = true;
+    }
+    if (haveHead) step(dt);
+  }
+  renderer.render(scene, camera);
+});
+
+renderer.xr.addEventListener('sessionstart', () => { level = 1; respawn(); });
+renderer.xr.addEventListener('sessionend', () => {
+  haveHead = false;
+  hands.forEach(h => { h.active = false; h.mesh.visible = false; });
+  velocity.set(0, 0, 0);
+});
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
