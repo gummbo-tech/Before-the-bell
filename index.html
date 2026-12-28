@@ -19,7 +19,7 @@
 </script>
 </head>
 <body>
-<div id="info">BEFORE THE BELL. Boston, 1800s. A monster hunts you across the rooftops. Open in the Quest Browser, press "Enter VR", push off walls and the ground with your hands. Survive until the bell tolls.</div>
+<div id="info">BEFORE THE BELL. Boston, 1800s. A friendly-looking monster chases you across the rooftops. Open in the Quest Browser, press "Enter VR", push off walls and the ground with your hands. Survive until the bell tolls.</div>
 <script type="module">
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
@@ -30,8 +30,10 @@ const CFG = {
   contactSkin: 0.01,
   maxHandStep: 0.5,
   gravity: 9.8,
-  launchMultiplier: 1.2,
-  maxLaunchSpeed: 10,
+  launchMultiplier: 1.8,
+  groundFriction: 14,   // higher = stops faster on ground
+  airDrag: 0.4,
+  maxLaunchSpeed: 16,
   velocityFrames: 6,
   headRadius: 0.15,
   footRadius: 0.2,
@@ -150,25 +152,75 @@ addBox(10, 12, -84, 7, 0.3, 0.3, 0x5a4228);
 addBox(2.5, 1.5, -88, 1, 3, 1, 0x4a3520);               // dock posts
 addBox(-2.5, 1.5, -88, 1, 3, 1, 0x4a3520);
 
+// ---------------- Textures ----------------
+function makeFurTexture(base, dark, light) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const g = c.getContext('2d');
+  g.fillStyle = base; g.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 40; i++) {                      // soft blotches
+    const x = Math.random() * 512, y = Math.random() * 512, r = 30 + Math.random() * 70;
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, (Math.random() < 0.5 ? dark : light) + '33');
+    gr.addColorStop(1, '#00000000');
+    g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  g.lineCap = 'round';
+  for (let i = 0; i < 9000; i++) {                    // fur strands
+    const x = Math.random() * 512, y = Math.random() * 512, len = 6 + Math.random() * 14;
+    g.strokeStyle = (Math.random() < 0.5 ? dark : light) + (Math.random() < 0.5 ? '55' : '33');
+    g.lineWidth = 0.8 + Math.random() * 1.4;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + (Math.random() - 0.5) * 3, y + len); g.stroke();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return t;
+}
+function furMaterial(base, dark, light, repeat) {
+  const t = makeFurTexture(base, dark, light);
+  t.repeat.set(repeat || 1, repeat || 1);
+  return new THREE.MeshStandardMaterial({ map: t, bumpMap: t, bumpScale: 1.2, roughness: 0.9, metalness: 0 });
+}
+
 // ---------------- Monster ----------------
 const monster = new THREE.Group();
 const bodyMesh = new THREE.Group();
 monster.add(bodyMesh);
-const dark = new THREE.MeshLambertMaterial({ color: 0x120d10 });
-const torso = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.6, 0.9), dark);
-torso.position.y = 0;
-const head = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.6, 0.6), dark);
-head.position.set(0, 1.05, -0.1);
-const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff2222, fog: false });
-const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.05), eyeMat);
-const eyeR = eyeL.clone();
-eyeL.position.set(-0.17, 1.1, -0.42);
-eyeR.position.set(0.17, 1.1, -0.42);
-const armL = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.8, 0.35), dark);
-const armR = armL.clone();
-armL.position.set(-0.95, -0.2, 0);
-armR.position.set(0.95, -0.2, 0);
-bodyMesh.add(torso, head, eyeL, eyeR, armL, armR);
+const fur = furMaterial('#8a5ad6', '#4a2a8a', '#c9a8ff', 2);
+const belly = furMaterial('#d9c4ff', '#a98fd8', '#ffffff', 1);
+const horn = new THREE.MeshLambertMaterial({ color: 0xffd04a });
+const white = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false });
+const pupilMat = new THREE.MeshBasicMaterial({ color: 0x111111, fog: false });
+const smileMat = new THREE.MeshBasicMaterial({ color: 0x3a1050, fog: false });
+const mk = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); return m; };
+
+const torso = mk(new THREE.SphereGeometry(0.85, 20, 16), fur, 0, 0, 0);
+torso.scale.set(1, 1.1, 0.95);
+const bellyMesh = mk(new THREE.SphereGeometry(0.55, 16, 12), belly, 0, -0.15, -0.5);
+bellyMesh.scale.set(1, 1.1, 0.5);
+const headGroup = new THREE.Group();
+headGroup.position.set(0, 0.55, -0.35);
+const eyeL = mk(new THREE.SphereGeometry(0.2, 14, 12), white, -0.3, 0.3, -0.45);
+const eyeR = mk(new THREE.SphereGeometry(0.2, 14, 12), white, 0.3, 0.3, -0.45);
+const pupilL = mk(new THREE.SphereGeometry(0.09, 10, 8), pupilMat, -0.3, 0.3, -0.62);
+const pupilR = mk(new THREE.SphereGeometry(0.09, 10, 8), pupilMat, 0.3, 0.3, -0.62);
+const smile = mk(new THREE.TorusGeometry(0.22, 0.04, 8, 16, Math.PI), smileMat, 0, 0.0, -0.62);
+smile.rotation.z = Math.PI;   // curve up like a smile
+const hornL = mk(new THREE.ConeGeometry(0.1, 0.3, 10), horn, -0.45, 0.78, -0.3);
+const hornR = mk(new THREE.ConeGeometry(0.1, 0.3, 10), horn, 0.45, 0.78, -0.3);
+hornL.rotation.z = 0.35; hornR.rotation.z = -0.35;
+headGroup.add(eyeL, eyeR, pupilL, pupilR, smile, hornL, hornR);
+const armL = new THREE.Group(), armR = new THREE.Group();
+armL.position.set(-0.9, 0.25, 0); armR.position.set(0.9, 0.25, 0);
+armL.add(mk(new THREE.CapsuleGeometry(0.17, 0.7, 6, 10), fur, -0.1, -0.4, 0));
+armR.add(mk(new THREE.CapsuleGeometry(0.17, 0.7, 6, 10), fur, 0.1, -0.4, 0));
+const footL = mk(new THREE.SphereGeometry(0.28, 12, 10), horn, -0.4, -0.95, -0.1);
+const footR = mk(new THREE.SphereGeometry(0.28, 12, 10), horn, 0.4, -0.95, -0.1);
+footL.scale.set(1, 0.6, 1.3); footR.scale.set(1, 0.6, 1.3);
+const tail = mk(new THREE.SphereGeometry(0.2, 10, 8), belly, 0, -0.5, 0.85);
+bodyMesh.add(torso, bellyMesh, headGroup, armL, armR, footL, footR, tail);
 monster.position.copy(MONSTER_START);
 scene.add(monster);
 
@@ -201,23 +253,90 @@ function setHUD(line1, line2, color) {
   hudTex.needsUpdate = true;
 }
 
+// Smooth gorilla hand and arm: round palm, capsule fingers, furry textured skin.
+const skinMat = furMaterial('#3f9a3a', '#245c22', '#6cc45f', 2);
+const palmMat = furMaterial('#2f7d2c', '#1b4a19', '#58b04e', 2);
+function capsuleZ(r, len, mat) {
+  const geo = new THREE.CapsuleGeometry(r, len, 12, 24);
+  geo.rotateX(Math.PI / 2);          // long axis along Z
+  return new THREE.Mesh(geo, mat);
+}
+function makeHand(side) {
+  const g = new THREE.Group();
+  const palm = new THREE.Mesh(new THREE.SphereGeometry(0.05, 40, 28), palmMat);
+  palm.scale.set(1.0, 0.55, 1.05);
+  g.add(palm);
+  const xs = [-0.03, -0.01, 0.01, 0.03];
+  const ls = [0.05, 0.065, 0.06, 0.045];
+  xs.forEach((x, k) => {
+    const f1 = capsuleZ(0.0105, ls[k] * 0.55, skinMat);
+    f1.position.set(x, -0.004, -0.05 - ls[k] * 0.28);
+    f1.rotation.x = 0.12;
+    const f2 = capsuleZ(0.0095, ls[k] * 0.5, skinMat);
+    f2.position.set(x, -0.02, -0.05 - ls[k] * 0.72);
+    f2.rotation.x = 0.55;
+    g.add(f1, f2);
+  });
+  const th = capsuleZ(0.0125, 0.04, skinMat);
+  th.position.set(side * 0.05, -0.008, -0.025);
+  th.rotation.y = side * 0.6;
+  g.add(th);
+  g.userData.thumb = th;
+  return g;
+}
+// Tapered furry arm stretched from shoulder to hand each frame.
+const UP = new THREE.Vector3(0, 1, 0);
+function makeArm() {
+  const g = new THREE.Group();
+  const geo = new THREE.CylinderGeometry(0.032, 0.05, 1, 40, 8, true);
+  const limb = new THREE.Mesh(geo, skinMat);
+  const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.055, 32, 24), skinMat);
+  const wrist = new THREE.Mesh(new THREE.SphereGeometry(0.034, 24, 18), skinMat);
+  g.add(limb, shoulder, wrist);
+  g.userData = { limb, shoulder, wrist };
+  g.visible = false;
+  scene.add(g);
+  return g;
+}
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _e = new THREE.Euler();
+function updateArm(h, side) {
+  const arm = h.arm, u = arm.userData;
+  camera.getWorldPosition(_a);                       // head
+  _e.setFromQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()), 'YXZ');
+  _b.set(side * 0.2, -0.24, 0.05).applyAxisAngle(UP, _e.y).add(_a);   // shoulder
+  const hand = h.mesh.position;
+  u.shoulder.position.copy(_b);
+  u.wrist.position.copy(hand);
+  const len = _b.distanceTo(hand);
+  u.limb.position.copy(_b).add(hand).multiplyScalar(0.5);
+  u.limb.scale.set(1, Math.max(len, 0.001), 1);
+  u.limb.quaternion.setFromUnitVectors(UP, _a.copy(_b).sub(hand).normalize());
+}
+
 // ---------------- Player state ----------------
 const hands = [0, 1].map(i => {
   const grip = renderer.xr.getControllerGrip(i);
   rig.add(grip);
-  const mesh = new THREE.Mesh(
-    new THREE.SphereGeometry(CFG.handRadius, 16, 12),
-    new THREE.MeshBasicMaterial({ color: i === 0 ? 0x66aaff : 0xff6677 })
-  );
+  const mesh = makeHand(i === 0 ? -1 : 1);
+  const arm = makeArm();
   mesh.visible = false;
   scene.add(mesh);
-  return {
-    grip, mesh,
+  const h = {
+    grip, mesh, arm, side: i === 0 ? -1 : 1,
     last: new THREE.Vector3(),
     off: new THREE.Vector3(),
     touching: false,
     active: false,
   };
+  grip.addEventListener('connected', e => {
+    const hd = e.data && e.data.handedness;
+    if (hd !== 'left' && hd !== 'right') return;
+    h.side = hd === 'left' ? -1 : 1;
+    const th = mesh.userData.thumb;
+    th.position.x = h.side * 0.05;
+    th.rotation.y = h.side * 0.6;
+  });
+  return h;
 });
 
 const velocity = new THREE.Vector3();
@@ -341,18 +460,20 @@ function launch() {
   history.forEach(s => s.set(0, 0, 0));
 }
 
+let grounded = false;
 function collideBodySphere(r, drop) {
   center.copy(rig.position).add(headLocal);
   center.y -= drop;
   before.copy(center);
   if (resolveSphere(center, r, velocity)) {
     rig.position.add(v3.subVectors(center, before));
+    if (center.y > before.y + 1e-5) grounded = true;
   }
 }
 
 function moveRig(dt) {
   for (const h of hands) {
-    if (!h.grip.visible) { h.active = false; h.touching = false; h.off.set(0, 0, 0); h.mesh.visible = false; continue; }
+    if (!h.grip.visible) { h.active = false; h.touching = false; h.off.set(0, 0, 0); h.mesh.visible = false; h.arm.visible = false; continue; }
     handWorld(h, v1);
     if (!h.active) { h.active = true; h.touching = false; h.last.copy(v1); continue; }
     computeHandOffset(h, v1);
@@ -378,16 +499,24 @@ function moveRig(dt) {
     resolveSphere(v2, CFG.handRadius);
     h.last.copy(v2);
     h.mesh.position.copy(v2);
+    h.grip.getWorldQuaternion(h.mesh.quaternion);
     h.mesh.visible = true;
+    updateArm(h, h.side);
+    h.arm.visible = true;
   }
 
   if (count === 0) {
     velocity.y -= CFG.gravity * dt;
     rig.position.addScaledVector(velocity, dt);
   }
+  grounded = false;
   for (let i = 0; i < 2; i++) {
     collideBodySphere(CFG.footRadius, CFG.footDrop);
     collideBodySphere(CFG.headRadius, 0);
+  }
+  if (count === 0) {
+    const k = Math.exp(-(grounded ? CFG.groundFriction : CFG.airDrag) * dt);
+    velocity.x *= k; velocity.z *= k;
   }
 }
 
@@ -409,14 +538,28 @@ function respawn() {
   state = 'play';
 }
 
+function animateMonster() {
+  const hop = Math.abs(Math.sin(clock3 * 5));
+  bodyMesh.position.y = hop * 0.25;
+  bodyMesh.scale.set(1 + (1 - hop) * 0.05, 1 + hop * 0.06, 1 + (1 - hop) * 0.05);
+  bodyMesh.rotation.z = Math.sin(clock3 * 2.5) * 0.08;
+  armL.rotation.x = Math.sin(clock3 * 5) * 0.7;
+  armR.rotation.x = -Math.sin(clock3 * 5) * 0.7;
+  armL.rotation.z = -0.15 - hop * 0.3;
+  armR.rotation.z = 0.15 + hop * 0.3;
+  footL.position.z = -0.1 + Math.sin(clock3 * 5) * 0.2;
+  footR.position.z = -0.1 - Math.sin(clock3 * 5) * 0.2;
+  tail.position.x = Math.sin(clock3 * 8) * 0.25;
+  headGroup.rotation.z = Math.sin(clock3 * 2.5 + 1) * 0.12;
+  headGroup.rotation.x = Math.sin(clock3 * 5) * 0.05;
+}
+
 function updateGame(dt) {
   clock3 += dt;
   headWorld.copy(rig.position).add(headLocal);
 
   // Monster animation
-  bodyMesh.position.y = Math.sin(clock3 * 6) * 0.06;
-  armL.rotation.x = Math.sin(clock3 * 6) * 0.5;
-  armR.rotation.x = -Math.sin(clock3 * 6) * 0.5;
+  animateMonster();
 
   if (state === 'play') {
     elapsed += dt;
@@ -435,9 +578,9 @@ function updateGame(dt) {
     setHUD('Bell in ' + remaining + 's', 'Round ' + level + '   Monster ' + gap + 'm away', '#ffd37a');
 
     if (dist < CFG.catchDistance) {
-      state = 'caught'; stateTimer = 2.5;
+      state = 'caught'; stateTimer = 2.5; music.thud();
     } else if (elapsed >= CFG.roundTime) {
-      state = 'won'; stateTimer = 3;
+      state = 'won'; stateTimer = 3; music.bell(2);
     }
   } else if (state === 'caught') {
     stateTimer -= dt;
@@ -458,7 +601,159 @@ function step(dt) {
   updateGame(dt);
 }
 
+// ---------------- Music (made with Web Audio, no files needed) ----------------
+const music = (() => {
+  let ctx = null, master = null, timer = null, running = false;
+  let nextTime = 0, step = 0, droneNodes = [];
+  const MEL = [
+    [220, 0, 261.63, 329.63, 0, 261.63, 329.63, 0],     // A minor
+    [220, 0, 261.63, 349.23, 0, 261.63, 220, 0],        // F
+    [293.66, 0, 349.23, 440, 0, 349.23, 293.66, 0],     // D minor
+    [246.94, 0, 329.63, 415.3, 0, 329.63, 246.94, 0],   // E
+  ];
+  const BASS = [110, 87.31, 73.42, 82.41];
+
+  function unlock() {
+    try {
+      if (!ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        ctx = new AC();
+        master = ctx.createGain();
+        master.gain.value = 0;
+        master.connect(ctx.destination);
+      }
+      if (ctx.state === 'suspended') ctx.resume();
+    } catch (e) { console.warn('audio', e); }
+  }
+
+  function pluck(freq, t, vol, dur) {
+    const o = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    o.type = 'triangle'; o.frequency.value = freq;
+    f.type = 'lowpass'; f.frequency.value = 2400;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(f); f.connect(g); g.connect(master);
+    o.start(t); o.stop(t + dur + 0.05);
+  }
+
+  function startDrone() {
+    [55, 82.41].forEach(fr => {
+      const o = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+      o.type = 'sawtooth'; o.frequency.value = fr;
+      f.type = 'lowpass'; f.frequency.value = 180;
+      g.gain.value = 0.05;
+      o.connect(f); f.connect(g); g.connect(master);
+      o.start();
+      droneNodes.push(o);
+    });
+  }
+
+  function schedule() {
+    if (!running) return;
+    const bpm = 84 + 8 * Math.min(Math.max(level - 1, 0), 5);
+    const stepDur = 60 / bpm / 2;
+    if (nextTime < ctx.currentTime) nextTime = ctx.currentTime + 0.05;
+    while (nextTime < ctx.currentTime + 0.3) {
+      const bar = Math.floor(step / 8) % 4, i = step % 8;
+      const n = MEL[bar][i];
+      if (n) pluck(n, nextTime, 0.13, 0.5);
+      if (i === 0 || i === 4) pluck(BASS[bar], nextTime, 0.2, 0.9);
+      nextTime += stepDur;
+      step++;
+    }
+  }
+
+  return {
+    unlock,
+    start() {
+      unlock();
+      if (!ctx || running) return;
+      running = true; step = 0; nextTime = ctx.currentTime + 0.1;
+      startDrone();
+      master.gain.cancelScheduledValues(ctx.currentTime);
+      master.gain.setTargetAtTime(0.5, ctx.currentTime, 0.5);
+      timer = setInterval(schedule, 50);
+    },
+    stop() {
+      if (!ctx || !running) return;
+      running = false;
+      clearInterval(timer);
+      master.gain.setTargetAtTime(0, ctx.currentTime, 0.2);
+      const d = droneNodes; droneNodes = [];
+      setTimeout(() => d.forEach(o => { try { o.stop(); } catch (e) {} }), 1500);
+    },
+    bell(times) {
+      if (!ctx) return;
+      for (let k = 0; k < times; k++) {
+        const t = ctx.currentTime + 0.05 + k * 1.5;
+        [1, 2, 2.4, 3, 4.1].forEach((m, j) => {
+          const o = ctx.createOscillator(), g = ctx.createGain();
+          o.type = 'sine'; o.frequency.value = 196 * m;
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(0.35 / (j + 1), t + 0.01);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 4);
+          o.connect(g); g.connect(master);
+          o.start(t); o.stop(t + 4.1);
+        });
+      }
+    },
+    thud() {
+      if (!ctx) return;
+      const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(100, t);
+      o.frequency.exponentialRampToValueAtTime(30, t + 0.6);
+      g.gain.setValueAtTime(0.8, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
+      o.connect(g); g.connect(master);
+      o.start(t); o.stop(t + 0.8);
+    },
+  };
+})();
+addEventListener('click', () => music.unlock());
+addEventListener('pointerdown', () => music.unlock());
+
 // ---------------- Loop ----------------
+// ---------------- Flat preview (no headset needed) ----------------
+let preview = false, pt = 0;
+const previewBtn = document.createElement('button');
+previewBtn.textContent = 'FLAT PREVIEW';
+previewBtn.style.cssText = 'position:fixed;left:20px;bottom:20px;padding:12px 18px;font:600 14px sans-serif;' +
+  'color:#fff;background:#3a2a5a;border:1px solid #fff;border-radius:6px;cursor:pointer;z-index:999';
+document.body.appendChild(previewBtn);
+function stopPreview() {
+  if (!preview) return;
+  preview = false;
+  previewBtn.textContent = 'FLAT PREVIEW';
+  camera.position.set(0, 0, 0);
+  hands.forEach(h => { h.mesh.visible = false; h.arm.visible = false; });
+  monster.position.copy(MONSTER_START);
+}
+previewBtn.addEventListener('click', () => {
+  if (renderer.xr.isPresenting) return;
+  if (preview) { stopPreview(); return; }
+  preview = true;
+  previewBtn.textContent = 'STOP PREVIEW';
+});
+function previewTick(dt) {
+  pt += dt; clock3 += dt;
+  camera.position.set(0, 1.6, 0);
+  camera.updateWorldMatrix(true, false);
+  animateMonster();
+  monster.position.set(Math.sin(pt * 0.7) * 2.5, 1.15, 4.5 + Math.sin(pt * 0.5) * 1.5);
+  monster.lookAt(0, 1.15, rig.position.z);
+  monster.rotateY(Math.PI);
+  for (const h of hands) {
+    h.mesh.position.set(h.side * 0.28, 1.42 + Math.sin(pt * 2 + h.side) * 0.05, rig.position.z - 0.6 + Math.cos(pt * 2) * 0.08);
+    h.mesh.rotation.set(-0.3, 0, 0);
+    h.mesh.visible = true;
+    updateArm(h, h.side);
+    h.arm.visible = true;
+  }
+}
+
 const clock = new THREE.Clock();
 
 renderer.setAnimationLoop((time, frame) => {
@@ -472,13 +767,15 @@ renderer.setAnimationLoop((time, frame) => {
     }
     if (haveHead) step(dt);
   }
+  if (!frame && preview && !renderer.xr.isPresenting) previewTick(dt);
   renderer.render(scene, camera);
 });
 
-renderer.xr.addEventListener('sessionstart', () => { level = 1; respawn(); });
+renderer.xr.addEventListener('sessionstart', () => { stopPreview(); level = 1; respawn(); music.start(); });
 renderer.xr.addEventListener('sessionend', () => {
+  music.stop();
   haveHead = false;
-  hands.forEach(h => { h.active = false; h.mesh.visible = false; });
+  hands.forEach(h => { h.active = false; h.mesh.visible = false; h.arm.visible = false; });
   velocity.set(0, 0, 0);
 });
 
