@@ -16,10 +16,95 @@
     "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
   }
 }
-</script>
+</script>,
 </head>
 <body>
-<div id="info">BEFORE THE BELL. Boston, 1800s. A friendly-looking monster chases you across the rooftops. Open in the Quest Browser, press "Enter VR", push off walls and the ground with your hands. Survive until the bell tolls.</div>
+      o.type = 'sine';
+      o.frequency.setValueAtTime(100, t);
+      o.frequency.exponentialRampToValueAtTime(30, t + 0.6);
+      g.gain.setValueAtTime(0.8, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
+      o.connect(g); g.connect(master);
+      o.start(t); o.stop(t + 0.8);
+    },
+  };
+})();
+addEventListener('click', () => music.unlock());
+addEventListener('pointerdown', () => music.unlock());
+
+// ---------------- Loop ----------------
+// ---------------- Flat preview (no headset needed) ----------------
+let preview = false, pt = 0;
+const previewBtn = document.createElement('button');
+previewBtn.textContent = 'FLAT PREVIEW';
+previewBtn.style.cssText = 'position:fixed;left:20px;bottom:20px;padding:12px 18px;font:600 14px sans-serif;' +
+  'color:#fff;background:#3a2a5a;border:1px solid #fff;border-radius:6px;cursor:pointer;z-index:999';
+document.body.appendChild(previewBtn);
+function stopPreview() {
+  if (!preview) return;
+  preview = false;
+  previewBtn.textContent = 'FLAT PREVIEW';
+  camera.position.set(0, 0, 0);
+  hands.forEach(h => { h.mesh.visible = false; h.arm.visible = false; h.forceTarget = null; });
+  monster.position.copy(MONSTER_START);
+}
+previewBtn.addEventListener('click', () => {
+  if (renderer.xr.isPresenting) return;
+  if (preview) { stopPreview(); return; }
+  preview = true;
+  previewBtn.textContent = 'STOP PREVIEW';
+});
+function previewTick(dt) {
+  pt += dt; clock3 += dt;
+  camera.position.set(0, 1.6, 0);
+  camera.updateWorldMatrix(true, false);
+  animateMonster();
+  monster.position.set(Math.sin(pt * 0.7) * 2.5, 1.15, 4.5 + Math.sin(pt * 0.5) * 1.5);
+  monster.lookAt(0, 1.15, rig.position.z);
+  monster.rotateY(Math.PI);
+  for (const h of hands) {
+    h.mesh.position.set(h.side * 0.28, 1.42 + Math.sin(pt * 2 + h.side) * 0.05, rig.position.z - 0.6 + Math.cos(pt * 2) * 0.08);
+    h.forceTarget = Math.sin(pt * 1.6 + (h.side > 0 ? 0 : 1.5)) > 0 ? 1 : 0;   // open and close
+    h.mesh.visible = true;
+    updateHandPose(h, dt);
+    updateArm(h, h.side);
+    h.arm.visible = true;
+  }
+}
+
+const clock = new THREE.Clock();
+
+renderer.setAnimationLoop((time, frame) => {
+  const dt = Math.min(Math.max(clock.getDelta(), 0.001), 0.05);
+  if (frame) {
+    const pose = frame.getViewerPose(renderer.xr.getReferenceSpace());
+    if (pose) {
+      const p = pose.transform.position;
+      headLocal.set(p.x, p.y, p.z);
+      haveHead = true;
+    }
+    if (haveHead) step(dt);
+  }
+  if (!frame && preview && !renderer.xr.isPresenting) previewTick(dt);
+  renderer.render(scene, camera);
+});
+
+renderer.xr.addEventListener('sessionstart', () => { stopPreview(); level = 1; respawn(); music.start(); });
+renderer.xr.addEventListener('sessionend', () => {
+  music.stop();
+  haveHead = false;
+  hands.forEach(h => { h.active = false; h.mesh.visible = false; h.arm.visible = false; });
+  velocity.set(0, 0, 0);
+});
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html><div id="info">BEFORE THE BELL. Boston, 1800s. A friendly-looking monster chases you across the rooftops. Open in the Quest Browser, press "Enter VR", push off walls and the ground with your hands. Survive until the bell tolls.</div>
 <script type="module">
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
