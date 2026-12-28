@@ -560,7 +560,64 @@ function moveRig(dt) {
   }
 }
 
-// ---------------- Game state ----------------
+// ---------------- Victorian Lobby Portals ----------------
+const lobby = new THREE.Group();
+scene.add(lobby);
+
+const lobbyFloor = new THREE.Mesh(
+  new THREE.CylinderGeometry(7, 7, 0.3, 48),
+  new THREE.MeshStandardMaterial({ color: 0x30251e })
+);
+lobbyFloor.position.set(0, -0.1, 8);
+lobby.add(lobbyFloor);
+
+const portalData = [
+  { name: 'CLASSIC SURVIVAL', color: 0x2288ff },
+  { name: 'BECOME THE MONSTER', color: 0xff2222 },
+  { name: 'ENDLESS MODE', color: 0xaa33ff },
+  { name: 'FREE ROAM', color: 0x22cc66 }
+];
+
+portalData.forEach((p, i) => {
+  const x = (i - 1.5) * 3;
+
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.9, 0.12, 12, 48),
+    new THREE.MeshStandardMaterial({
+      color: p.color,
+      emissive: p.color,
+      emissiveIntensity: 1.5
+    })
+  );
+
+  ring.position.set(x, 1.8, 4);
+  lobby.add(ring);
+
+  const sign = document.createElement('canvas');
+  sign.width = 512;
+  sign.height = 128;
+
+  const ctx = sign.getContext('2d');
+  ctx.fillStyle = '#17120e';
+  ctx.fillRect(0, 0, 512, 128);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 34px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(p.name, 256, 75);
+
+  const texture = new THREE.CanvasTexture(sign);
+  const label = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.5, 0.65),
+    new THREE.MeshBasicMaterial({
+      map: texture,
+      transparent: true
+    })
+  );
+
+  label.position.set(x, 3.1, 4);
+  lobby.add(label);
+});
+  // ---------------- Game state ----------------
 let state = 'play';        // 'play' | 'caught' | 'won'
 let level = 1;
 let elapsed = 0;           // seconds survived this round
