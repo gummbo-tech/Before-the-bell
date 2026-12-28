@@ -261,28 +261,61 @@ function capsuleZ(r, len, mat) {
   geo.rotateX(Math.PI / 2);          // long axis along Z
   return new THREE.Mesh(geo, mat);
 }
+// Finger poses: rotation about X, negative = curl toward the palm (palm faces down).
+const REST = [-0.15, -0.28, -0.18], FIST = [-1.45, -1.75, -1.25];
 function makeHand(side) {
   const g = new THREE.Group();
   const palm = new THREE.Mesh(new THREE.SphereGeometry(0.05, 40, 28), palmMat);
   palm.scale.set(1.0, 0.55, 1.05);
   g.add(palm);
+  const fingers = [];
   const xs = [-0.03, -0.01, 0.01, 0.03];
-  const ls = [0.05, 0.065, 0.06, 0.045];
+  const tot = [0.065, 0.08, 0.075, 0.06];
   xs.forEach((x, k) => {
-    const f1 = capsuleZ(0.0105, ls[k] * 0.55, skinMat);
-    f1.position.set(x, -0.004, -0.05 - ls[k] * 0.28);
-    f1.rotation.x = 0.12;
-    const f2 = capsuleZ(0.0095, ls[k] * 0.5, skinMat);
-    f2.position.set(x, -0.02, -0.05 - ls[k] * 0.72);
-    f2.rotation.x = 0.55;
-    g.add(f1, f2);
+    const L = tot[k], l1 = L * 0.45, l2 = L * 0.32, l3 = L * 0.23;
+    const j1 = new THREE.Group(); j1.position.set(x, -0.004, -0.043);
+    const j2 = new THREE.Group(); j2.position.z = -l1;
+    const j3 = new THREE.Group(); j3.position.z = -l2;
+    const s1 = capsuleZ(0.0108, l1 - 0.0216, skinMat); s1.position.z = -l1 / 2;
+    const s2 = capsuleZ(0.0100, l2 - 0.0200, skinMat); s2.position.z = -l2 / 2;
+    const s3 = capsuleZ(0.0092, l3 - 0.0184, skinMat); s3.position.z = -l3 / 2;
+    j1.add(s1, j2); j2.add(s2, j3); j3.add(s3);
+    g.add(j1);
+    fingers.push([j1, j2, j3]);
   });
-  const th = capsuleZ(0.0125, 0.04, skinMat);
-  th.position.set(side * 0.05, -0.008, -0.025);
-  th.rotation.y = side * 0.6;
-  g.add(th);
-  g.userData.thumb = th;
+  const t1 = new THREE.Group();                       // thumb base
+  const t2 = new THREE.Group(); t2.position.z = -0.03;
+  const ts1 = capsuleZ(0.0125, 0.03 - 0.025, skinMat); ts1.position.z = -0.015;
+  const ts2 = capsuleZ(0.0110, 0.028 - 0.022, skinMat); ts2.position.z = -0.014;
+  t1.add(ts1, t2); t2.add(ts2);
+  g.add(t1);
+  g.userData.fingers = fingers;
+  g.userData.thumb = [t1, t2];
+  setHandPose(g, side, 0);
   return g;
+}
+// curl: 0 = relaxed, 1 = closed fist.
+function setHandPose(g, side, curl) {
+  const fingers = g.userData.fingers, [t1, t2] = g.userData.thumb;
+  for (let k = 0; k < fingers.length; k++) {
+    for (let j = 0; j < 3; j++) {
+      fingers[k][j].rotation.x = REST[j] + (FIST[j] - REST[j]) * curl;
+    }
+  }
+  t1.position.set(side * 0.042, -0.006, -0.02);
+  t1.rotation.set(-0.15 - 0.55 * curl, -side * (0.55 - 1.05 * curl), 0, 'YXZ');
+  t2.rotation.x = -0.15 - 0.75 * curl;
+}
+function gripValue(h) {
+  if (h.forceTarget !== null && h.forceTarget !== undefined) return h.forceTarget;
+  const gp = h.input && h.input.gamepad;
+  const b = gp && gp.buttons && gp.buttons[1];
+  return b ? (b.pressed ? Math.max(b.value, 0.9) : b.value) : 0;
+}
+function updateHandPose(h, dt) {
+  const target = gripValue(h);
+  h.curl += (target - h.curl) * (1 - Math.exp(-16 * dt));
+  setHandPose(h.mesh, h.side, h.curl);
 }
 // Tapered furry arm stretched from shoulder to hand each frame.
 const UP = new THREE.Vector3(0, 1, 0);
@@ -299,6 +332,7 @@ function makeArm() {
   return g;
 }
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _e = new THREE.Euler();
+const _m = new THREE.Matrix4(), _zero = new THREE.Vector3(), _f = new THREE.Vector3();
 function updateArm(h, side) {
   const arm = h.arm, u = arm.userData;
   camera.getWorldPosition(_a);                       // head
@@ -311,6 +345,13 @@ function updateArm(h, side) {
   u.limb.position.copy(_b).add(hand).multiplyScalar(0.5);
   u.limb.scale.set(1, Math.max(len, 0.001), 1);
   u.limb.quaternion.setFromUnitVectors(UP, _a.copy(_b).sub(hand).normalize());
+  // Point the fingers along the arm, palm facing down.
+  _f.copy(hand).sub(_b);
+  if (_f.lengthSq() > 1e-8) {
+    _f.normalize();
+    _m.lookAt(_zero, _f, UP);        // local +Z ends up along -_f, so fingers (-Z) follow the arm
+    h.mesh.quaternion.setFromRotationMatrix(_m);
+  }
 }
 
 // ---------------- Player state ----------------
@@ -327,15 +368,14 @@ const hands = [0, 1].map(i => {
     off: new THREE.Vector3(),
     touching: false,
     active: false,
+    curl: 0, input: null, forceTarget: null,
   };
   grip.addEventListener('connected', e => {
+    h.input = e.data || null;
     const hd = e.data && e.data.handedness;
-    if (hd !== 'left' && hd !== 'right') return;
-    h.side = hd === 'left' ? -1 : 1;
-    const th = mesh.userData.thumb;
-    th.position.x = h.side * 0.05;
-    th.rotation.y = h.side * 0.6;
+    if (hd === 'left' || hd === 'right') h.side = hd === 'left' ? -1 : 1;
   });
+  grip.addEventListener('disconnected', () => { h.input = null; });
   return h;
 });
 
@@ -499,8 +539,8 @@ function moveRig(dt) {
     resolveSphere(v2, CFG.handRadius);
     h.last.copy(v2);
     h.mesh.position.copy(v2);
-    h.grip.getWorldQuaternion(h.mesh.quaternion);
     h.mesh.visible = true;
+    updateHandPose(h, dt);
     updateArm(h, h.side);
     h.arm.visible = true;
   }
@@ -728,7 +768,7 @@ function stopPreview() {
   preview = false;
   previewBtn.textContent = 'FLAT PREVIEW';
   camera.position.set(0, 0, 0);
-  hands.forEach(h => { h.mesh.visible = false; h.arm.visible = false; });
+  hands.forEach(h => { h.mesh.visible = false; h.arm.visible = false; h.forceTarget = null; });
   monster.position.copy(MONSTER_START);
 }
 previewBtn.addEventListener('click', () => {
@@ -747,8 +787,9 @@ function previewTick(dt) {
   monster.rotateY(Math.PI);
   for (const h of hands) {
     h.mesh.position.set(h.side * 0.28, 1.42 + Math.sin(pt * 2 + h.side) * 0.05, rig.position.z - 0.6 + Math.cos(pt * 2) * 0.08);
-    h.mesh.rotation.set(-0.3, 0, 0);
+    h.forceTarget = Math.sin(pt * 1.6 + (h.side > 0 ? 0 : 1.5)) > 0 ? 1 : 0;   // open and close
     h.mesh.visible = true;
+    updateHandPose(h, dt);
     updateArm(h, h.side);
     h.arm.visible = true;
   }
