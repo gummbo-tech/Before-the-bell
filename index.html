@@ -19,7 +19,121 @@
 </script>,
 </head>
 <body>
-      o.type = 'sine';
+<style>
+#intro-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  background: #000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  font-family: monospace;
+  transition: opacity 1s ease;
+}
+
+#intro-screen.intro-hide {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#intro-logo {
+  width: 130px;
+  height: 130px;
+  filter: drop-shadow(0 0 18px #a879ff);
+  animation: logoReveal 1.2s steps(8) both,
+             logoPulse 2s ease-in-out infinite 1.2s;
+}
+
+@keyframes logoReveal {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+
+@keyframes logoPulse {
+  50% { filter: drop-shadow(0 0 32px #b58cff); }
+}
+
+#intro-title {
+  margin-top: 25px;
+  font-size: 30px;
+  font-weight: bold;
+  letter-spacing: 5px;
+  text-shadow: 0 0 15px #a879ff;
+}
+
+#intro-loading {
+  margin-top: 45px;
+  width: 220px;
+  height: 5px;
+  background: #25202e;
+  overflow: hidden;
+}
+
+#intro-progress {
+  height: 100%;
+  width: 40%;
+  background: #b58cff;
+  box-shadow: 0 0 12px #b58cff;
+  animation: loadingMove 1.5s ease-in-out infinite;
+}
+
+@keyframes loadingMove {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(350%); }
+}
+
+#intro-text {
+  margin-top: 15px;
+  color: #aaa;
+  font-size: 12px;
+  letter-spacing: 4px;
+}
+</style>
+
+<div id="intro-screen">
+  <svg id="intro-logo" viewBox="0 0 100 100"
+       shape-rendering="crispEdges">
+    <g fill="#c7a5ff">
+      <rect x="43" y="9" width="14" height="9"/>
+      <rect x="35" y="18" width="30" height="9"/>
+      <rect x="26" y="27" width="48" height="9"/>
+      <rect x="20" y="36" width="60" height="27"/>
+      <rect x="26" y="63" width="48" height="9"/>
+      <rect x="17" y="72" width="66" height="8"/>
+      <rect x="39" y="80" width="22" height="8"/>
+      <rect x="45" y="88" width="10" height="7"/>
+    </g>
+    <g fill="#ffffff">
+      <rect x="35" y="36" width="8" height="8"/>
+      <rect x="57" y="36" width="8" height="8"/>
+    </g>
+  </svg>
+
+  <div id="intro-title">BEFORE THE BELL</div>
+
+  <div id="intro-loading">
+    <div id="intro-progress"></div>
+  </div>
+
+  <div id="intro-text">LOADING...</div>
+</div>
+
+<script>
+window.addEventListener('load', () => {
+  setTimeout(() => {
+    const screen = document.getElementById('intro-screen');
+    if (!screen) return;
+
+    screen.classList.add('intro-hide');
+
+    setTimeout(() => screen.remove(), 1000);
+  }, 2600);
+});
+</script>
+  o.type = 'sine';
       o.frequency.setValueAtTime(100, t);
       o.frequency.exponentialRampToValueAtTime(30, t + 0.6);
       g.gain.setValueAtTime(0.8, t);
